@@ -8,8 +8,53 @@ import "theme"
 ApplicationWindow {
     id: root
 
-    width: 1240
-    height: 820
+    Keys.onPressed: {
+        // Keyboard range selection handlers
+        if (event.modifiers & Qt.ControlModifier && event.key === Qt.Key_A) {
+            // Select all
+            const arr = []
+            for (let i = 0; i < visibleModel.count; i++) arr.push(visibleModel.get(i).path)
+            selectedPaths = arr
+            root.lastSelectedIndex = arr.length ? 0 : -1
+            event.accepted = true
+            return
+        }
+
+        if (event.modifiers & Qt.ShiftModifier) {
+            let idx = root.lastSelectedIndex
+            if (idx < 0) idx = 0
+            if (event.key === Qt.Key_Down) {
+                const ni = Math.min(visibleModel.count - 1, idx + 1)
+                selectRange(idx, ni)
+                root.lastSelectedIndex = ni
+                event.accepted = true
+                return
+            }
+            if (event.key === Qt.Key_Up) {
+                const ni = Math.max(0, idx - 1)
+                selectRange(ni, idx)
+                root.lastSelectedIndex = ni
+                event.accepted = true
+                return
+            }
+            if (event.key === Qt.Key_Home) {
+                selectRange(0, idx)
+                root.lastSelectedIndex = 0
+                event.accepted = true
+                return
+            }
+            if (event.key === Qt.Key_End) {
+                const ni = visibleModel.count - 1
+                selectRange(idx, ni)
+                root.lastSelectedIndex = ni
+                event.accepted = true
+                return
+            }
+        }
+    }
+
+    width: 1400
+    height: 850
     minimumWidth: 940
     minimumHeight: 620
     visible: true
@@ -22,13 +67,43 @@ ApplicationWindow {
     property var backStack: []
     property var forwardStack: []
     property string searchText: ""
+    property int lastSelectedIndex: -1
     property real iconScale: 1.0
     property var contextFile: ({})
     property var clipboardPaths: []
     property string clipboardMode: ""
+    property bool infoPanelVisible: false
+    property var infoPanelFile: ({})
     property int visibleCount: visibleModel.count
+    property int iconThemeVersion: 1
+    property bool followSystemTheme: true
     readonly property bool darkMode: Theme.colors.isDark
-    readonly property int fileGridMargin: Math.max(18, Math.min(34, Math.round(width * 0.018)))
+    readonly property int fileGridMargin: Math.max(32, Math.min(52, Math.round(width * 0.032)))
+
+    Component.onCompleted: {
+        applySystemTheme()
+        systemInfo.storagePath = currentPath
+        systemInfo.refresh()
+    }
+
+    onCurrentPathChanged: {
+        systemInfo.storagePath = currentPath
+        systemInfo.refresh()
+    }
+
+    function applySystemTheme() {
+        if (followSystemTheme) {
+            Theme.colors.isDark = systemInfo.isDarkSystem
+        }
+    }
+
+    function themeIcon(name) {
+        return "image://fileicon/theme/" + encodeURIComponent(name) + "/" + root.iconThemeVersion
+    }
+
+    function fileIconSource(path) {
+        return "image://fileicon/file/" + encodeURIComponent(path) + "/" + root.iconThemeVersion
+    }
 
     function fileUrl(path) {
         return "file://" + path
@@ -76,8 +151,21 @@ ApplicationWindow {
         navigate(nextPath, false)
     }
 
-    function toggleSelection(path, modifiers) {
-        if (modifiers & Qt.ControlModifier) {
+    function toggleSelection(path, modifiers, idx) {
+        if (modifiers & Qt.ShiftModifier) {
+            if (root.lastSelectedIndex < 0) {
+                selectedPaths = [path]
+                root.lastSelectedIndex = idx
+                return
+            }
+            const start = Math.min(root.lastSelectedIndex, idx)
+            const end = Math.max(root.lastSelectedIndex, idx)
+            const range = []
+            for (let i = start; i <= end; i++) {
+                range.push(visibleModel.get(i).path)
+            }
+            selectedPaths = range
+        } else if (modifiers & Qt.ControlModifier) {
             const index = selectedPaths.indexOf(path)
             if (index >= 0) {
                 selectedPaths.splice(index, 1)
@@ -85,8 +173,10 @@ ApplicationWindow {
             } else {
                 selectedPaths = selectedPaths.concat([path])
             }
+            root.lastSelectedIndex = idx
         } else {
             selectedPaths = [path]
+            root.lastSelectedIndex = idx
         }
     }
 
@@ -119,6 +209,17 @@ ApplicationWindow {
         }
     }
 
+    // Selection helpers
+    function selectRange(start, end) {
+        const s = Math.max(0, Math.min(start, end))
+        const e = Math.min(visibleModel.count - 1, Math.max(start, end))
+        const range = []
+        for (let i = s; i <= e; i++) {
+            range.push(visibleModel.get(i).path)
+        }
+        selectedPaths = range
+    }
+
     function fittedGridCellWidth(availableWidth, targetWidth) {
         const usableWidth = Math.max(1, availableWidth)
         const columns = Math.max(1, Math.floor(usableWidth / targetWidth))
@@ -137,6 +238,22 @@ ApplicationWindow {
         contextFile = ({})
         selectedPaths = []
         fileContextMenu.popup()
+    }
+
+    function showInfoPanel(fileInfo) {
+        infoPanelFile = fileInfo
+        infoPanelVisible = true
+    }
+
+    function hideInfoPanel() {
+        infoPanelVisible = false
+    }
+
+    function terminalPathFor(fileInfo) {
+        if (fileInfo && fileInfo.path) {
+            return fileInfo.path
+        }
+        return currentPath
     }
 
     function fileNameFromPath(path) {
@@ -253,9 +370,35 @@ ApplicationWindow {
 
     onSearchTextChanged: refreshVisibleModel()
 
+    Connections {
+        target: iconThemeWatcher
+        onThemeChanged: function(newTheme) {
+            // bump version to force image provider reloads in QML
+            iconThemeVersion = iconThemeVersion + 1
+            // clear cached thumbnails and refresh visible items
+            refreshVisibleModel()
+        }
+    }
+
+    Connections {
+        target: systemInfo
+        function onSystemThemeChanged() {
+            root.applySystemTheme()
+        }
+    }
+
+    component ThemeIcon: Image {
+        property string name
+        source: root.themeIcon(name)
+        fillMode: Image.PreserveAspectFit
+        asynchronous: true
+        smooth: true
+        mipmap: true
+    }
+
     component StyledMenuItem: MenuItem {
         id: menuItem
-        property string iconText: ""
+        property string iconName: "application-x-executable"
         property string shortcutText: ""
 
         implicitWidth: 236
@@ -276,12 +419,11 @@ ApplicationWindow {
                 border.width: 1
                 border.color: Theme.colors.hairline
 
-                Text {
+                ThemeIcon {
                     anchors.centerIn: parent
-                    text: menuItem.iconText
-                    color: menuItem.highlighted && menuItem.enabled ? Theme.colors.accent : Theme.colors.textMuted
-                    font.pixelSize: 11
-                    font.weight: Font.DemiBold
+                    name: menuItem.iconName
+                    width: 16
+                    height: 16
                 }
             }
 
@@ -349,34 +491,34 @@ ApplicationWindow {
 
         StyledMenuItem {
             text: "Open"
-            iconText: "O"
+            iconName: "document-open"
             enabled: !!root.contextFile.path
             onTriggered: root.activate(root.contextFile.path, root.contextFile.isDir)
         }
         StyledMenuItem {
             text: "Open with Default App"
-            iconText: "A"
+            iconName: "application-x-executable"
             enabled: !!root.contextFile.path && !root.contextFile.isDir
             onTriggered: Qt.openUrlExternally(root.fileUrl(root.contextFile.path))
         }
         StyledMenuSeparator {}
         StyledMenuItem {
             text: "Copy"
-            iconText: "C"
+            iconName: "edit-copy"
             shortcutText: "Ctrl+C"
             enabled: root.hasClipboardSource()
             onTriggered: root.copySelected()
         }
         StyledMenuItem {
             text: "Paste"
-            iconText: "V"
+            iconName: "edit-paste"
             shortcutText: "Ctrl+V"
             enabled: root.hasPasteSource()
             onTriggered: root.pasteClipboard()
         }
         StyledMenuItem {
             text: "Cut"
-            iconText: "X"
+            iconName: "edit-cut"
             shortcutText: "Ctrl+X"
             enabled: root.hasClipboardSource()
             onTriggered: root.cutSelected()
@@ -384,13 +526,13 @@ ApplicationWindow {
         StyledMenuSeparator {}
         StyledMenuItem {
             text: "Copy Path"
-            iconText: "P"
+            iconName: "edit-copy-path"
             enabled: !!root.contextFile.path
             onTriggered: root.copyPathToClipboard(root.contextFile.path)
         }
         StyledMenuItem {
             text: "Show Parent Folder"
-            iconText: "F"
+            iconName: "go-up"
             enabled: !!root.contextFile.path
             onTriggered: {
                 const slash = root.contextFile.path.lastIndexOf("/")
@@ -402,13 +544,13 @@ ApplicationWindow {
         StyledMenuSeparator {}
         StyledMenuItem {
             text: "Rename"
-            iconText: "R"
+            iconName: "edit-rename"
             enabled: !!root.contextFile.path
             onTriggered: renamePopup.openFor(root.contextFile)
         }
         StyledMenuItem {
             text: "Move to Trash"
-            iconText: "D"
+            iconName: "user-trash"
             enabled: !!root.contextFile.path
             onTriggered: {
                 if (fileOps.moveToTrash(root.contextFile.path)) {
@@ -419,16 +561,16 @@ ApplicationWindow {
         }
         StyledMenuItem {
             text: "New Folder Here"
-            iconText: "N"
+            iconName: "folder-new"
             enabled: !!root.currentPath
             onTriggered: newFolderPopup.open()
         }
         StyledMenuSeparator {}
         StyledMenuItem {
             text: "Get Info"
-            iconText: "I"
+            iconName: "dialog-information"
             enabled: !!root.contextFile.path
-            onTriggered: infoPopup.openFor(root.contextFile)
+            onTriggered: root.showInfoPanel(root.contextFile)
         }
     }
 
@@ -551,54 +693,20 @@ ApplicationWindow {
         }
     }
 
-    Popup {
-        id: infoPopup
-        modal: true
-        focus: true
-        width: 420
-        height: 230
-        x: Math.round((root.width - width) / 2)
-        y: Math.round((root.height - height) / 2)
-        property var file: ({})
-
-        function openFor(fileInfo) {
-            file = fileInfo
-            open()
-        }
-
-        background: Rectangle {
-            radius: 20
-            color: Theme.colors.previewSurface
-            border.width: 1
-            border.color: Theme.colors.hairline
-        }
-
-        ColumnLayout {
-            anchors.fill: parent
-            anchors.margins: 20
-            spacing: 10
-
-            Text {
-                text: infoPopup.file.name || "Item"
-                color: Theme.colors.textPrimary
-                font.pixelSize: 20
-                font.weight: Font.DemiBold
-                elide: Text.ElideRight
-                Layout.fillWidth: true
-            }
-            Text { text: infoPopup.file.path || ""; color: Theme.colors.textMuted; font.pixelSize: 12; elide: Text.ElideMiddle; Layout.fillWidth: true }
-            Text { text: infoPopup.file.isDir ? "Kind: Folder" : "Kind: " + extensionLabel(infoPopup.file.name || "") + " file"; color: Theme.colors.textMuted; font.pixelSize: 13 }
-            Text { text: infoPopup.file.isDir ? "" : "Size: " + formatSize(infoPopup.file.size || 0); color: Theme.colors.textMuted; font.pixelSize: 13 }
-            Item { Layout.fillHeight: true }
-            Button { Layout.alignment: Qt.AlignRight; text: "Close"; onClicked: infoPopup.close() }
+    Rectangle {
+        anchors.fill: parent
+        gradient: Gradient {
+            GradientStop { position: 0.0; color: root.darkMode ? "#101216" : "#edf3ff" }
+            GradientStop { position: 1.0; color: root.darkMode ? "#171a21" : "#dfe6f2" }
         }
     }
 
     Rectangle {
         id: windowChrome
         anchors.fill: parent
+        anchors.margins: 30
         radius: Theme.radius.window
-        color: Theme.colors.background
+        color: Theme.colors.surface
         clip: true
         border.width: 1
         border.color: Theme.colors.windowStroke
@@ -606,9 +714,9 @@ ApplicationWindow {
         layer.enabled: true
         layer.effect: MultiEffect {
             shadowEnabled: true
-            shadowBlur: 0.72
-            shadowOpacity: root.darkMode ? 0.42 : 0.16
-            shadowVerticalOffset: 18
+            shadowBlur: 0.9
+            shadowOpacity: root.darkMode ? 0.46 : 0.22
+            shadowVerticalOffset: 26
         }
 
         RowLayout {
@@ -618,7 +726,7 @@ ApplicationWindow {
             Rectangle {
                 id: sidebar
                 Layout.fillHeight: true
-                Layout.preferredWidth: 248
+                Layout.preferredWidth: 300
                 color: Theme.colors.sidebarGlass
 
                 Rectangle {
@@ -630,26 +738,34 @@ ApplicationWindow {
 
                 ColumnLayout {
                     anchors.fill: parent
-                    anchors.margins: 18
-                    spacing: 18
+                    anchors.margins: 20
+                    spacing: 28
 
                     RowLayout {
                         Layout.fillWidth: true
-                        spacing: 10
+                        spacing: 14
 
                         Rectangle {
-                            width: 34
-                            height: 34
-                            radius: 11
-                            color: Theme.colors.accent
+                            width: 50
+                            height: 50
+                            radius: 14
+                            gradient: Gradient {
+                                GradientStop { position: 0.0; color: "#3B82F6" }
+                                GradientStop { position: 1.0; color: "#0B62CF" }
+                            }
+                            layer.enabled: true
+                            layer.effect: MultiEffect {
+                                shadowEnabled: true
+                                shadowBlur: 0.38
+                                shadowOpacity: 0.18
+                                shadowVerticalOffset: 8
+                            }
 
-                            Text {
+                            ThemeIcon {
                                 anchors.centerIn: parent
-                                text: "R"
-                                color: "white"
-                                font.family: Theme.typography.heading
-                                font.pixelSize: 17
-                                font.weight: Font.DemiBold
+                                name: "system-file-manager,folder"
+                                width: 30
+                                height: 30
                             }
                         }
 
@@ -660,14 +776,15 @@ ApplicationWindow {
                                 text: "Rootlink"
                                 color: Theme.colors.textPrimary
                                 font.family: Theme.typography.heading
-                                font.pixelSize: 16
-                                font.weight: Font.DemiBold
+                                font.pixelSize: 18
+                                font.weight: Font.Bold
                             }
                             Text {
-                                text: "Wayland Finder"
+                                text: "WAYLAND FINDER"
                                 color: Theme.colors.textMuted
-                                font.family: Theme.typography.body
-                                font.pixelSize: 11
+                                font.family: Theme.typography.monospace
+                                font.pixelSize: 10
+                                font.letterSpacing: 3
                             }
                         }
                     }
@@ -675,20 +792,20 @@ ApplicationWindow {
                     SidebarSection {
                         title: "Favorites"
                         entries: [
-                            { label: "Applications", icon: "\uf135", path: "/usr/share/applications" },
-                            { label: "Downloads", icon: "\uf019", path: homePath + "/Downloads" },
-                            { label: "Desktop", icon: "\uf108", path: homePath + "/Desktop" },
-                            { label: "Documents", icon: "\uf15c", path: homePath + "/Documents" }
+                            { label: "Applications", iconName: "applications-other", path: "/usr/share/applications" },
+                            { label: "Downloads", iconName: "folder-download", path: homePath + "/Downloads" },
+                            { label: "Desktop", iconName: "user-desktop,folder-desktop", path: homePath + "/Desktop" },
+                            { label: "Documents", iconName: "folder-documents", path: homePath + "/Documents" }
                         ]
                     }
 
                     SidebarSection {
                         title: "Locations"
                         entries: [
-                            { label: "Home", icon: "\uf015", path: homePath },
-                            { label: "System", icon: "\uf0a0", path: "/" },
-                            { label: "Mounted Drives", icon: "\uf1c0", path: "/run/media/" + userName },
-                            { label: "Trash", icon: "\uf1f8", path: homePath + "/.local/share/Trash/files" }
+                            { label: "Home", iconName: "user-home,folder-home", path: homePath },
+                            { label: "System", iconName: "drive-harddisk-root,computer", path: "/" },
+                            { label: "Mounted Drives", iconName: "drive-removable-media,drive-harddisk", path: "/run/media/" + userName },
+                            { label: "Trash", iconName: "user-trash", path: homePath + "/.local/share/Trash/files" }
                         ]
                     }
 
@@ -696,30 +813,90 @@ ApplicationWindow {
 
                     Rectangle {
                         Layout.fillWidth: true
-                        height: 72
-                        radius: 18
+                        height: 104
+                        radius: 16
                         color: Theme.colors.panelSubtle
                         border.width: 1
                         border.color: Theme.colors.hairline
+                        layer.enabled: true
+                        layer.effect: MultiEffect {
+                            shadowEnabled: true
+                            shadowBlur: 0.22
+                            shadowOpacity: root.darkMode ? 0.18 : 0.06
+                            shadowVerticalOffset: 8
+                        }
 
-                        ColumnLayout {
+                        RowLayout {
                             anchors.fill: parent
                             anchors.margins: 14
-                            spacing: 2
+                            spacing: 12
 
-                            Text {
-                                text: visibleModel.count + (root.searchText.length ? " matches" : " visible items")
-                                color: Theme.colors.textPrimary
-                                font.pixelSize: 13
-                                font.weight: Font.DemiBold
+                            Rectangle {
+                                Layout.preferredWidth: 38
+                                Layout.preferredHeight: 38
+                                radius: 19
+                                color: Theme.colors.surface
+                                border.width: 1
+                                border.color: Theme.colors.hairline
+
+                                ThemeIcon {
+                                    anchors.centerIn: parent
+                                    name: "drive-harddisk"
+                                    width: 22
+                                    height: 22
+                                }
                             }
 
-                            Text {
+                            ColumnLayout {
                                 Layout.fillWidth: true
-                                text: root.displayPath(root.currentPath)
-                                color: Theme.colors.textMuted
-                                font.pixelSize: 11
-                                elide: Text.ElideMiddle
+                                spacing: 5
+
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: "System Storage"
+                                    color: Theme.colors.textPrimary
+                                    font.pixelSize: 14
+                                    font.weight: Font.Bold
+                                    elide: Text.ElideRight
+                                }
+
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: formatStorageSummary()
+                                    color: Theme.colors.textMuted
+                                    font.pixelSize: 11
+                                    elide: Text.ElideRight
+                                }
+
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: 6
+                                    radius: 3
+                                    color: Theme.colors.controlPressed
+                                    clip: true
+
+                                    Rectangle {
+                                        anchors.left: parent.left
+                                        anchors.top: parent.top
+                                        anchors.bottom: parent.bottom
+                                        width: parent.width * Math.min(1, Math.max(0, systemInfo.usagePercent / 100))
+                                        radius: 3
+                                        color: systemInfo.usagePercent >= 90 ? Theme.colors.typePdf : Theme.colors.accent
+
+                                        Behavior on width {
+                                            NumberAnimation { duration: 220; easing.type: Easing.OutCubic }
+                                        }
+                                    }
+                                }
+
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: Math.round(systemInfo.usagePercent) + "% used"
+                                    color: Theme.colors.textFaint
+                                    font.family: Theme.typography.monospace
+                                    font.pixelSize: 10
+                                    elide: Text.ElideRight
+                                }
                             }
                         }
                     }
@@ -734,8 +911,8 @@ ApplicationWindow {
                 Rectangle {
                     id: toolbar
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 74
-                    color: Theme.colors.toolbarGlass
+                    Layout.preferredHeight: 80
+                    color: Theme.colors.surface
 
                     Rectangle {
                         anchors.bottom: parent.bottom
@@ -746,76 +923,92 @@ ApplicationWindow {
 
                     RowLayout {
                         anchors.fill: parent
-                        anchors.leftMargin: 20
-                        anchors.rightMargin: 20
+                        anchors.leftMargin: 24
+                        anchors.rightMargin: 24
+                        anchors.topMargin: 16
+                        anchors.bottomMargin: 16
+                        height: 48
                         spacing: 12
 
+                        NavPill {
+                            Layout.preferredWidth: 82
+                            Layout.preferredHeight: 48
+                        }
+
                         Rectangle {
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: 42
-                            radius: 21
+                            Layout.preferredWidth: 180
+                            Layout.preferredHeight: 48
+                            radius: 14
                             color: Theme.colors.control
                             border.width: 1
                             border.color: Theme.colors.hairline
+                            layer.enabled: true
+                            layer.effect: MultiEffect {
+                                shadowEnabled: true
+                                shadowBlur: 0.2
+                                shadowOpacity: 0.06
+                                shadowVerticalOffset: 4
+                            }
 
                             RowLayout {
                                 anchors.fill: parent
-                                anchors.leftMargin: 16
-                                anchors.rightMargin: 16
+                                anchors.leftMargin: 14
+                                anchors.rightMargin: 12
                                 spacing: 8
 
-                                Text {
-                                    text: "\uf015"
-                                    color: Theme.colors.textMuted
-                                    font.family: Theme.typography.icon
-                                    font.pixelSize: 15
+                                ThemeIcon {
+                                    name: "user-home,folder-home"
+                                    Layout.preferredWidth: 18
+                                    Layout.preferredHeight: 18
                                 }
 
-                                ColumnLayout {
+                                Text {
+                                    text: "/"
+                                    color: Theme.colors.textFaint
+                                    font.pixelSize: 16
+                                }
+
+                                Text {
                                     Layout.fillWidth: true
-                                    spacing: 0
+                                    text: currentFolderName(root.currentPath)
+                                    elide: Text.ElideRight
+                                    color: Theme.colors.textPrimary
+                                    font.family: Theme.typography.heading
+                                    font.pixelSize: 17
+                                    font.weight: Font.Medium
+                                }
 
-                                    Text {
-                                        Layout.fillWidth: true
-                                        text: currentFolderName(root.currentPath)
-                                        elide: Text.ElideRight
-                                        color: Theme.colors.textPrimary
-                                        font.family: Theme.typography.heading
-                                        font.pixelSize: 13
-                                        font.weight: Font.DemiBold
-                                    }
+                                Text {
+                                    text: "/"
+                                    color: Theme.colors.textFaint
+                                    font.pixelSize: 16
+                                }
 
-                                    Text {
-                                        Layout.fillWidth: true
-                                        text: root.displayPath(root.currentPath)
-                                        elide: Text.ElideMiddle
-                                        color: Theme.colors.textMuted
-                                        font.family: Theme.typography.body
-                                        font.pixelSize: 10
-                                    }
+                                Text {
+                                    text: "~"
+                                    color: Theme.colors.textMuted
+                                    font.pixelSize: 13
                                 }
                             }
                         }
 
-                        NavPill {
-                            Layout.preferredWidth: 88
-                            Layout.preferredHeight: 42
-                        }
-
                         SearchField {
-                            Layout.preferredWidth: 230
-                            Layout.preferredHeight: 42
+                            Layout.fillWidth: true
+                            Layout.maximumWidth: 360
+                            Layout.preferredHeight: 48
                             onQueryChanged: root.searchText = query
                         }
 
-                        ThemeToggle {
-                            Layout.preferredWidth: 42
-                            Layout.preferredHeight: 42
-                        }
-
                         ViewSwitch {
+                            Layout.preferredWidth: 132
+                            Layout.preferredHeight: 42
                             currentMode: root.viewMode
                             onModeSelected: mode => root.viewMode = mode
+                        }
+
+                        ThemeToggle {
+                            Layout.preferredWidth: 48
+                            Layout.preferredHeight: 48
                         }
                     }
                 }
@@ -829,19 +1022,86 @@ ApplicationWindow {
                         NumberAnimation { duration: Theme.animation_duration_short }
                     }
 
+                    MouseArea {
+                        id: rubberArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        acceptedButtons: Qt.LeftButton
+                        property bool dragging: false
+                        property real startX: 0
+                        property real startY: 0
+
+                        onPressed: {
+                            dragging = true
+                            startX = mouse.x
+                            startY = mouse.y
+                            rubberRect.x = startX
+                            rubberRect.y = startY
+                            rubberRect.width = 0
+                            rubberRect.height = 0
+                            rubberRect.visible = true
+                        }
+
+                        onPositionChanged: {
+                            if (!dragging) return
+                            const x = Math.min(startX, mouse.x)
+                            const y = Math.min(startY, mouse.y)
+                            const w = Math.abs(mouse.x - startX)
+                            const h = Math.abs(mouse.y - startY)
+                            rubberRect.x = x
+                            rubberRect.y = y
+                            rubberRect.width = w
+                            rubberRect.height = h
+
+                            // live selection: check delegates
+                            const sel = []
+                            function checkChildren(container) {
+                                if (!container) return
+                                for (let i = 0; i < container.children.length; i++) {
+                                    const child = container.children[i]
+                                    if (!child || !child.x || !child.y) continue
+                                    const pt = child.mapToItem(rubberArea, 0, 0)
+                                    const crect = Qt.rect(pt.x, pt.y, child.width, child.height)
+                                    const rrect = Qt.rect(rubberRect.x, rubberRect.y, rubberRect.width, rubberRect.height)
+                                    if (crect.intersects(rrect)) {
+                                        if (child.path && sel.indexOf(child.path) === -1) sel.push(child.path)
+                                    }
+                                }
+                            }
+                            checkChildren(gridView.contentItem)
+                            checkChildren(previewGridView.contentItem)
+                            checkChildren(listView.contentItem)
+                            selectedPaths = sel
+                        }
+
+                        onReleased: {
+                            dragging = false
+                            rubberRect.visible = false
+                        }
+                    }
+
+                    Rectangle {
+                        id: rubberRect
+                        visible: false
+                        color: Theme.colors.accent + "33"
+                        border.color: Theme.colors.accent
+                        border.width: 1
+                        z: 100
+                    }
+
                     GridView {
                         id: gridView
                         anchors.fill: parent
                         anchors.leftMargin: root.fileGridMargin
                         anchors.rightMargin: root.fileGridMargin
-                        anchors.topMargin: root.searchText.length ? 72 : 28
-                        anchors.bottomMargin: 28
+                        anchors.topMargin: root.searchText.length ? 74 : 34
+                        anchors.bottomMargin: 34
                         visible: root.viewMode === "grid"
                         clip: true
                         model: visibleModel
-                        property real targetCellWidth: 132 * root.iconScale
+                        property real targetCellWidth: 150 * root.iconScale
                         cellWidth: root.fittedGridCellWidth(width, targetCellWidth)
-                        cellHeight: 142 * root.iconScale
+                        cellHeight: 164 * root.iconScale
 
                         add: Transition {
                             NumberAnimation { properties: "opacity,scale"; from: 0.84; to: 1; duration: 170; easing.type: Easing.OutCubic }
@@ -857,7 +1117,7 @@ ApplicationWindow {
                             modified: model.modified
                             previewMode: false
                             selected: root.selectedPaths.indexOf(model.path) >= 0
-                            onClicked: mouse => root.toggleSelection(model.path, mouse.modifiers)
+                            onClicked: mouse => root.toggleSelection(model.path, mouse.modifiers, index)
                             onDoubleClicked: root.activate(model.path, model.isDir)
                             onContextRequested: mouse => root.openContextMenu({ name: model.name, path: model.path, isDir: model.isDir, size: model.size, modified: model.modified }, mouse)
                         }
@@ -868,14 +1128,14 @@ ApplicationWindow {
                         anchors.fill: parent
                         anchors.leftMargin: root.fileGridMargin
                         anchors.rightMargin: root.fileGridMargin
-                        anchors.topMargin: root.searchText.length ? 72 : 28
-                        anchors.bottomMargin: 28
+                        anchors.topMargin: root.searchText.length ? 74 : 34
+                        anchors.bottomMargin: 34
                         visible: root.viewMode === "preview"
                         clip: true
                         model: visibleModel
-                        property real targetCellWidth: 160 * root.iconScale
+                        property real targetCellWidth: 174 * root.iconScale
                         cellWidth: root.fittedGridCellWidth(width, targetCellWidth)
-                        cellHeight: 170 * root.iconScale
+                        cellHeight: 188 * root.iconScale
 
                         delegate: FileTile {
                             width: previewGridView.cellWidth
@@ -887,7 +1147,7 @@ ApplicationWindow {
                             modified: model.modified
                             previewMode: true
                             selected: root.selectedPaths.indexOf(model.path) >= 0
-                            onClicked: mouse => root.toggleSelection(model.path, mouse.modifiers)
+                            onClicked: mouse => root.toggleSelection(model.path, mouse.modifiers, index)
                             onDoubleClicked: root.activate(model.path, model.isDir)
                             onContextRequested: mouse => root.openContextMenu({ name: model.name, path: model.path, isDir: model.isDir, size: model.size, modified: model.modified }, mouse)
                         }
@@ -913,7 +1173,7 @@ ApplicationWindow {
                             size: model.size
                             modified: model.modified
                             selected: root.selectedPaths.indexOf(model.path) >= 0
-                            onClicked: mouse => root.toggleSelection(model.path, mouse.modifiers)
+                            onClicked: mouse => root.toggleSelection(model.path, mouse.modifiers, index)
                             onDoubleClicked: root.activate(model.path, model.isDir)
                             onContextRequested: mouse => root.openContextMenu({ name: model.name, path: model.path, isDir: model.isDir, size: model.size, modified: model.modified }, mouse)
                         }
@@ -939,10 +1199,10 @@ ApplicationWindow {
                             anchors.rightMargin: 12
                             spacing: 8
 
-                            Text {
-                                text: "⌕"
-                                color: Theme.colors.accent
-                                font.pixelSize: 14
+                            ThemeIcon {
+                                name: "edit-find,system-search"
+                                Layout.preferredWidth: 16
+                                Layout.preferredHeight: 16
                             }
 
                             Text {
@@ -957,36 +1217,6 @@ ApplicationWindow {
                                 text: visibleModel.count + " matches"
                                 color: Theme.colors.textMuted
                                 font.pixelSize: 12
-                            }
-                        }
-                    }
-
-                }
-
-                Rectangle {
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: 34
-                    color: Theme.colors.statusBar
-
-                    RowLayout {
-                        anchors.fill: parent
-                        anchors.leftMargin: 18
-                        anchors.rightMargin: 18
-
-                        Text {
-                            Layout.fillWidth: true
-                            text: root.selectedPaths.length ? root.selectedPaths.length + " selected" : visibleModel.count + (root.searchText.length ? " matches" : " items")
-                            color: Theme.colors.textMuted
-                            font.pixelSize: 12
-                        }
-
-                        Slider {
-                            Layout.preferredWidth: 140
-                            from: 0.82
-                            to: 1.35
-                            value: root.iconScale
-                            visible: root.viewMode !== "list"
-                            onValueChanged: root.iconScale = value
                             }
                         }
                     }
@@ -1007,12 +1237,11 @@ ApplicationWindow {
                             border.width: 1
                             border.color: Theme.colors.hairline
 
-                            Text {
+                            ThemeIcon {
                                 anchors.centerIn: parent
-                                text: root.searchText.length ? "\uf002" : "\uf07b"
-                                color: Theme.colors.textMuted
-                                font.family: Theme.typography.icon
-                                font.pixelSize: 24
+                                name: root.searchText.length ? "edit-find,system-search" : "folder"
+                                width: 34
+                                height: 34
                             }
                         }
 
@@ -1034,7 +1263,287 @@ ApplicationWindow {
                             elide: Text.ElideMiddle
                         }
                     }
+
                 }
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 40
+                    color: Theme.colors.statusBar
+
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 22
+                        anchors.rightMargin: 22
+                        spacing: 16
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 12
+
+                            Text {
+                                text: root.selectedPaths.length ? root.selectedPaths.length + " selected" : visibleModel.count + (root.searchText.length ? " matches" : " items visible")
+                                color: Theme.colors.textMuted
+                                font.family: Theme.typography.monospace
+                                font.pixelSize: 11
+                            }
+
+                            Rectangle { Layout.preferredWidth: 1; Layout.preferredHeight: 14; color: Theme.colors.divider }
+
+                            Text {
+                                text: formatSize(systemInfo.availableBytes) + " free"
+                                color: Theme.colors.textMuted
+                                font.family: Theme.typography.monospace
+                                font.pixelSize: 11
+                            }
+                        }
+
+                        RowLayout {
+                            Layout.preferredWidth: 210
+                            spacing: 10
+                            visible: root.viewMode !== "list"
+
+                            ThemeIcon {
+                                name: "zoom-out,list-remove"
+                                Layout.preferredWidth: 14
+                                Layout.preferredHeight: 14
+                            }
+
+                            Slider {
+                                Layout.fillWidth: true
+                                from: 0.82
+                                to: 1.35
+                                value: root.iconScale
+                                onValueChanged: root.iconScale = value
+                            }
+
+                            ThemeIcon {
+                                name: "zoom-in,list-add"
+                                Layout.preferredWidth: 14
+                                Layout.preferredHeight: 14
+                            }
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            layoutDirection: Qt.RightToLeft
+                            spacing: 12
+
+                            RowLayout {
+                                spacing: 6
+                                ThemeIcon {
+                                    name: "preferences-system,settings"
+                                    Layout.preferredWidth: 15
+                                    Layout.preferredHeight: 15
+                                }
+                                Text {
+                                    text: "Settings"
+                                    color: Theme.colors.textPrimary
+                                    font.family: Theme.typography.monospace
+                                    font.pixelSize: 11
+                                }
+                            }
+
+                            Rectangle { Layout.preferredWidth: 1; Layout.preferredHeight: 14; color: Theme.colors.divider }
+
+                            RowLayout {
+                                spacing: 6
+                                ThemeIcon {
+                                    name: "utilities-terminal,terminal"
+                                    Layout.preferredWidth: 15
+                                    Layout.preferredHeight: 15
+                                }
+                                Text {
+                                    text: "Terminal"
+                                    color: Theme.colors.textPrimary
+                                    font.family: Theme.typography.monospace
+                                    font.pixelSize: 11
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                id: inspector
+                Layout.fillHeight: true
+                Layout.preferredWidth: root.infoPanelVisible ? 300 : 0
+                Layout.leftMargin: root.infoPanelVisible ? 12 : 0
+                visible: root.infoPanelVisible
+                clip: true
+                radius: 24
+                color: Theme.colors.previewSurface
+                border.width: 1
+                border.color: Theme.colors.hairline
+
+                layer.enabled: root.infoPanelVisible
+                layer.effect: MultiEffect {
+                    shadowEnabled: true
+                    shadowBlur: 0.34
+                    shadowOpacity: root.darkMode ? 0.30 : 0.12
+                    shadowHorizontalOffset: -8
+                }
+
+                ColumnLayout {
+                    anchors.fill: parent
+                    anchors.margins: 20
+                    spacing: 18
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 10
+
+                        Text {
+                            Layout.fillWidth: true
+                            text: "Get Info"
+                            color: Theme.colors.textPrimary
+                            font.pixelSize: 13
+                            font.weight: Font.DemiBold
+                        }
+
+                        Button {
+                            Layout.preferredWidth: 34
+                            Layout.preferredHeight: 34
+                            padding: 0
+                            text: ""
+                            background: Rectangle {
+                                radius: 12
+                                color: parent.down ? Theme.colors.controlHover : (parent.hovered ? Theme.colors.control : "transparent")
+                                border.width: parent.hovered ? 1 : 0
+                                border.color: Theme.colors.hairline
+                            }
+                            contentItem: Text {
+                                text: ""
+                            }
+                            ThemeIcon {
+                                anchors.centerIn: parent
+                                name: "window-close,dialog-close"
+                                width: 16
+                                height: 16
+                            }
+                            onClicked: root.hideInfoPanel()
+                        }
+                    }
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 190
+                        radius: 20
+                        clip: true
+                        color: "#07111a"
+
+                        gradient: Gradient {
+                            GradientStop { position: 0.0; color: "#07111a" }
+                            GradientStop { position: 0.58; color: "#0f2530" }
+                            GradientStop { position: 1.0; color: "#02070b" }
+                        }
+
+                        layer.enabled: true
+                        layer.effect: MultiEffect {
+                            shadowEnabled: true
+                            shadowBlur: 0.28
+                            shadowOpacity: 0.16
+                            shadowVerticalOffset: 8
+                        }
+
+                        Rectangle {
+                            width: parent.width * 0.62
+                            height: parent.height * 0.42
+                            anchors.centerIn: parent
+                            radius: 8
+                            color: "#1a2a31"
+                            border.width: 1
+                            border.color: "#ffffff44"
+                            rotation: -1
+
+                            Rectangle {
+                                anchors.fill: parent
+                                anchors.margins: 8
+                                radius: 6
+                                gradient: Gradient {
+                                    GradientStop { position: 0.0; color: "#415866" }
+                                    GradientStop { position: 0.35; color: "#ecfdff" }
+                                    GradientStop { position: 0.58; color: "#91b8c9" }
+                                    GradientStop { position: 1.0; color: "#0b1c24" }
+                                }
+                                opacity: 0.82
+                            }
+                        }
+
+                        Rectangle {
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.bottom: parent.bottom
+                            height: 34
+                            gradient: Gradient {
+                                GradientStop { position: 0.0; color: "#00ffffff" }
+                                GradientStop { position: 1.0; color: "#48aeefff" }
+                            }
+                            opacity: 0.32
+                        }
+                    }
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
+
+                        Text {
+                            Layout.fillWidth: true
+                            text: root.infoPanelFile.name || "Item"
+                            color: Theme.colors.textPrimary
+                            font.pixelSize: 19
+                            font.weight: Font.Bold
+                            elide: Text.ElideRight
+                        }
+
+                        Text {
+                            Layout.fillWidth: true
+                            text: root.displayPath(root.infoPanelFile.path || root.currentPath)
+                            color: Theme.colors.textMuted
+                            font.pixelSize: 13
+                            elide: Text.ElideMiddle
+                        }
+                    }
+
+                    GridLayout {
+                        Layout.fillWidth: true
+                        columns: 2
+                        rowSpacing: 18
+                        columnSpacing: 14
+
+                        Text { text: "Kind"; color: Theme.colors.textFaint; font.family: Theme.typography.monospace; font.pixelSize: 11 }
+                        Text { Layout.fillWidth: true; text: root.infoPanelFile.isDir ? "Folder" : extensionLabel(root.infoPanelFile.name || "") + " file"; color: Theme.colors.textPrimary; font.pixelSize: 15; horizontalAlignment: Text.AlignRight; elide: Text.ElideRight }
+                        Text { text: "Size"; color: Theme.colors.textFaint; font.family: Theme.typography.monospace; font.pixelSize: 11 }
+                        Text { Layout.fillWidth: true; text: root.infoPanelFile.isDir ? "--" : formatSize(root.infoPanelFile.size || 0); color: Theme.colors.textPrimary; font.pixelSize: 15; horizontalAlignment: Text.AlignRight }
+                        Text { text: "Modified"; color: Theme.colors.textFaint; font.family: Theme.typography.monospace; font.pixelSize: 11 }
+                        Text { Layout.fillWidth: true; text: formatDate(root.infoPanelFile.modified); color: Theme.colors.textPrimary; font.pixelSize: 15; horizontalAlignment: Text.AlignRight; elide: Text.ElideRight }
+                    }
+
+                    Item { Layout.fillHeight: true }
+
+                    Button {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 50
+                        text: "Open in Terminal"
+                        background: Rectangle {
+                            radius: 14
+                            color: parent.down ? "#1D4ED8" : (parent.hovered ? "#1D5FDB" : Theme.colors.accent)
+                        }
+                        contentItem: Text {
+                            text: parent.text
+                            color: "white"
+                            font.pixelSize: 15
+                            font.weight: Font.Bold
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignVCenter
+                        }
+                        scale: hovered ? 1.015 : 1
+                        Behavior on scale { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+                        onClicked: fileOps.openTerminalAt(root.terminalPathFor(root.infoPanelFile))
+                    }
+                }
+            }
         }
     }
 
@@ -1049,42 +1558,54 @@ ApplicationWindow {
             color: Theme.colors.textFaint
             font.pixelSize: 10
             font.weight: Font.DemiBold
-            leftPadding: 10
+            font.family: Theme.typography.monospace
+            font.letterSpacing: 3
+            leftPadding: 18
+            bottomPadding: 4
         }
 
         Repeater {
             model: entries
             delegate: Rectangle {
+                id: sidebarNavItem
                 Layout.fillWidth: true
-                height: 36
-                radius: 12
-                color: mouseArea.containsMouse || root.currentPath === modelData.path ? Theme.colors.sidebarHover : "transparent"
+                height: 44
+                radius: 14
+                readonly property bool active: root.currentPath === modelData.path
+                color: active ? Theme.colors.accent : (mouseArea.containsMouse ? Theme.colors.sidebarHover : "transparent")
+                scale: mouseArea.pressed ? 0.985 : 1
 
                 Behavior on color {
-                    ColorAnimation { duration: 140 }
+                    ColorAnimation { duration: 180; easing.type: Easing.InOutCubic }
+                }
+                Behavior on scale { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+
+                layer.enabled: active
+                layer.effect: MultiEffect {
+                    shadowEnabled: sidebarNavItem.active
+                    shadowBlur: 0.36
+                    shadowOpacity: 0.24
+                    shadowVerticalOffset: 8
                 }
 
                 RowLayout {
                     anchors.fill: parent
-                    anchors.leftMargin: 10
-                    anchors.rightMargin: 10
-                    spacing: 10
+                    anchors.leftMargin: 18
+                    anchors.rightMargin: 18
+                    spacing: 12
 
-                    Text {
-                        text: modelData.icon
-                        color: root.currentPath === modelData.path ? Theme.colors.accent : Theme.colors.textMuted
-                        font.family: Theme.typography.icon
-                        font.pixelSize: 14
-                        font.weight: Font.DemiBold
-                        horizontalAlignment: Text.AlignHCenter
+                    ThemeIcon {
+                        name: modelData.iconName || "folder"
                         Layout.preferredWidth: 20
+                        Layout.preferredHeight: 20
                     }
 
                     Text {
                         Layout.fillWidth: true
                         text: modelData.label
-                        color: Theme.colors.textPrimary
-                        font.pixelSize: 13
+                        color: sidebarNavItem.active ? "white" : Theme.colors.textPrimary
+                        font.pixelSize: 15
+                        font.weight: sidebarNavItem.active ? Font.Bold : Font.Normal
                         elide: Text.ElideRight
                     }
                 }
@@ -1107,6 +1628,7 @@ ApplicationWindow {
 
     component CapsuleButton: Button {
         id: capsuleButton
+        property string iconName: text
         implicitWidth: 42
         implicitHeight: 38
         padding: 0
@@ -1123,12 +1645,9 @@ ApplicationWindow {
             border.color: Theme.colors.hairline
         }
 
-        contentItem: Text {
-            text: capsuleButton.text
-            color: capsuleButton.enabled ? Theme.colors.textPrimary : Theme.colors.textFaint
-            font.pixelSize: 24
-            horizontalAlignment: Text.AlignHCenter
-            verticalAlignment: Text.AlignVCenter
+        contentItem: ThemeIcon {
+            name: capsuleButton.iconName
+            opacity: capsuleButton.enabled ? 1 : 0.45
         }
     }
 
@@ -1163,13 +1682,9 @@ ApplicationWindow {
                     radius: 18
                     color: parent.down ? Theme.colors.controlPressed : (parent.hovered ? Theme.colors.controlHover : "transparent")
                 }
-                contentItem: Text {
-                    text: "\uf053"
-                    color: parent.enabled ? Theme.colors.textPrimary : Theme.colors.textFaint
-                    font.family: Theme.typography.icon
-                    font.pixelSize: 13
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
+                contentItem: ThemeIcon {
+                    name: "go-previous,go-previous-symbolic"
+                    opacity: parent.enabled ? 1 : 0.42
                 }
                 onClicked: root.goBack()
             }
@@ -1183,13 +1698,9 @@ ApplicationWindow {
                     radius: 18
                     color: parent.down ? Theme.colors.controlPressed : (parent.hovered ? Theme.colors.controlHover : "transparent")
                 }
-                contentItem: Text {
-                    text: "\uf054"
-                    color: parent.enabled ? Theme.colors.textPrimary : Theme.colors.textFaint
-                    font.family: Theme.typography.icon
-                    font.pixelSize: 13
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
+                contentItem: ThemeIcon {
+                    name: "go-next,go-next-symbolic"
+                    opacity: parent.enabled ? 1 : 0.42
                 }
                 onClicked: root.goForward()
             }
@@ -1210,11 +1721,10 @@ ApplicationWindow {
             anchors.rightMargin: 12
             spacing: 8
 
-            Text {
-                text: "\uf002"
-                color: Theme.colors.textMuted
-                font.family: Theme.typography.icon
-                font.pixelSize: 13
+            ThemeIcon {
+                name: "edit-find,system-search"
+                Layout.preferredWidth: 16
+                Layout.preferredHeight: 16
             }
 
             TextField {
@@ -1238,13 +1748,8 @@ ApplicationWindow {
                     radius: 12
                     color: parent.hovered ? Theme.colors.controlHover : "transparent"
                 }
-                contentItem: Text {
-                text: "\uf00d"
-                color: Theme.colors.textMuted
-                font.family: Theme.typography.icon
-                font.pixelSize: 12
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
+                contentItem: ThemeIcon {
+                    name: "edit-clear,window-close"
                 }
                 onClicked: searchInput.text = ""
             }
@@ -1263,19 +1768,17 @@ ApplicationWindow {
             border.color: Theme.colors.hairline
         }
 
-        contentItem: Text {
-            text: Theme.colors.isDark ? "\uf185" : "\uf186"
-            color: Theme.colors.textPrimary
-            font.family: Theme.typography.icon
-            font.pixelSize: 14
-            horizontalAlignment: Text.AlignHCenter
-            verticalAlignment: Text.AlignVCenter
+        contentItem: ThemeIcon {
+            name: Theme.colors.isDark ? "weather-clear,display-brightness" : "weather-clear-night,preferences-desktop-theme"
         }
 
         ToolTip.visible: hovered
-        ToolTip.text: Theme.colors.isDark ? "Light mode" : "Dark mode"
+        ToolTip.text: root.followSystemTheme ? "Using system theme" : (Theme.colors.isDark ? "Light mode" : "Dark mode")
 
-        onClicked: Theme.colors.isDark = !Theme.colors.isDark
+        onClicked: {
+            root.followSystemTheme = false
+            Theme.colors.isDark = !Theme.colors.isDark
+        }
     }
 
     component ViewSwitch: Rectangle {
@@ -1295,19 +1798,19 @@ ApplicationWindow {
             spacing: 4
 
             ModeButton {
-                label: "\uf00a"
+                iconName: "view-grid,view-list-icons"
                 mode: "grid"
                 selected: viewSwitch.currentMode === mode
                 onSelectedMode: mode => viewSwitch.modeSelected(mode)
             }
             ModeButton {
-                label: "\uf03a"
+                iconName: "view-list-details,view-list"
                 mode: "list"
                 selected: viewSwitch.currentMode === mode
                 onSelectedMode: mode => viewSwitch.modeSelected(mode)
             }
             ModeButton {
-                label: "\uf03e"
+                iconName: "view-preview,view-file-columns"
                 mode: "preview"
                 selected: viewSwitch.currentMode === mode
                 onSelectedMode: mode => viewSwitch.modeSelected(mode)
@@ -1316,7 +1819,7 @@ ApplicationWindow {
     }
 
     component ModeButton: Rectangle {
-        property string label
+        property string iconName
         property string mode
         property bool selected: false
         signal selectedMode(string mode)
@@ -1325,12 +1828,11 @@ ApplicationWindow {
         radius: 17
         color: selected ? Theme.colors.accent : "transparent"
 
-        Text {
+        ThemeIcon {
             anchors.centerIn: parent
-            text: label
-            color: selected ? "white" : Theme.colors.textMuted
-            font.family: Theme.typography.icon
-            font.pixelSize: 13
+            name: iconName
+            width: 18
+            height: 18
         }
 
         MouseArea {
@@ -1355,10 +1857,12 @@ ApplicationWindow {
 
         radius: 18
         color: selected ? Theme.colors.selection : (tileMouse.containsMouse ? Theme.colors.tileHover : "transparent")
-        scale: tileMouse.containsMouse ? 1.025 : 1.0
+        border.width: selected ? 1 : 0
+        border.color: selected ? "#2563EB33" : "transparent"
+        scale: tileMouse.containsMouse ? 1.03 : 1.0
 
-        Behavior on color { ColorAnimation { duration: 130 } }
-        Behavior on scale { NumberAnimation { duration: 130; easing.type: Easing.OutCubic } }
+        Behavior on color { ColorAnimation { duration: 180; easing.type: Easing.InOutCubic } }
+        Behavior on scale { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
 
         ColumnLayout {
             anchors.fill: parent
@@ -1367,13 +1871,24 @@ ApplicationWindow {
 
             Rectangle {
                 Layout.alignment: Qt.AlignHCenter
-                Layout.preferredWidth: 70 * root.iconScale
-                Layout.preferredHeight: 64 * root.iconScale
-                radius: 18
-                color: iconBackColor(name, isDir)
-                border.width: 1
+                Layout.preferredWidth: 80 * root.iconScale
+                Layout.preferredHeight: 80 * root.iconScale
+                radius: isDir ? 0 : 18
+                color: isDir ? "transparent" : iconBackColor(name, false)
+                gradient: Gradient {
+                    GradientStop { position: 0.0; color: isDir ? "transparent" : Qt.lighter(iconBackColor(name, false), 1.18) }
+                    GradientStop { position: 1.0; color: isDir ? "transparent" : iconBackColor(name, false) }
+                }
+                border.width: isDir ? 0 : 1
                 border.color: Theme.colors.hairline
                 clip: true
+                layer.enabled: !isDir
+                layer.effect: MultiEffect {
+                    shadowEnabled: true
+                    shadowBlur: 0.38
+                    shadowOpacity: root.darkMode ? 0.24 : 0.16
+                    shadowVerticalOffset: 8
+                }
 
                 Image {
                     anchors.fill: parent
@@ -1386,13 +1901,14 @@ ApplicationWindow {
                 }
 
                 Rectangle {
-                    visible: isDir
-                    x: 10
-                    y: 10
+                    visible: false
+                    x: 14
+                    y: 18
                     width: 28
-                    height: 10
-                    radius: 5
-                    color: Theme.colors.folderTab
+                    height: 9
+                    radius: 4
+                    color: "#bfdbfe"
+                    opacity: 0.96
                 }
 
                 Rectangle {
@@ -1406,14 +1922,15 @@ ApplicationWindow {
                     opacity: 0.7
                 }
 
-                Text {
+                Image {
                     anchors.centerIn: parent
                     visible: !(tile.previewMode && isImageFile(name) && !isDir)
-                    text: fileIcon(name, isDir)
-                    color: isDir ? "white" : iconTextColor(name)
-                    font.family: Theme.typography.icon
-                    font.pixelSize: isDir ? 24 : 26
-                    font.weight: Font.DemiBold
+                    source: root.fileIconSource(path)
+                    fillMode: Image.PreserveAspectFit
+                    asynchronous: true
+                    smooth: true
+                    width: parent.width * (isDir ? 0.92 : 0.7)
+                    height: parent.height * (isDir ? 0.92 : 0.7)
                 }
 
                 Rectangle {
@@ -1441,7 +1958,8 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 text: name
                 color: Theme.colors.textPrimary
-                font.pixelSize: 12
+                font.pixelSize: 14
+                font.weight: Font.Medium
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.Wrap
                 maximumLineCount: 2
@@ -1493,18 +2011,19 @@ ApplicationWindow {
             Rectangle {
                 Layout.preferredWidth: 28
                 Layout.preferredHeight: 26
-                radius: 8
-                color: iconBackColor(name, isDir)
-                border.width: 1
+                radius: isDir ? 0 : 8
+                color: isDir ? "transparent" : iconBackColor(name, false)
+                border.width: isDir ? 0 : 1
                 border.color: Theme.colors.hairline
 
-                Text {
+                Image {
                     anchors.centerIn: parent
-                    text: fileIcon(name, isDir)
-                    color: isDir ? "white" : iconTextColor(name)
-                    font.family: Theme.typography.icon
-                    font.pixelSize: 13
-                    font.weight: Font.Bold
+                    source: root.fileIconSource(path)
+                    fillMode: Image.PreserveAspectFit
+                    asynchronous: true
+                    smooth: true
+                    width: isDir ? 24 : 18
+                    height: isDir ? 24 : 18
                 }
             }
 
@@ -1573,22 +2092,6 @@ ApplicationWindow {
         return name.length > 1 && name.charAt(0) === "."
     }
 
-    function fileIcon(name, isDir) {
-        if (isDir) return "\uf07b"
-        const ext = extension(name)
-        if (isDotFile(name)) return "\uf023"
-        if (["desktop", "appimage", "app", "bin", "exe"].indexOf(ext) >= 0) return "\uf135"
-        if (["ppt", "pptx", "pps", "ppsx", "odp", "key"].indexOf(ext) >= 0) return "\uf1c4"
-        if (isImageFile(name)) return "\uf1c5"
-        if (["mp4", "mkv", "webm", "mov", "avi"].indexOf(ext) >= 0) return "\uf1c8"
-        if (["mp3", "flac", "wav", "ogg", "m4a"].indexOf(ext) >= 0) return "\uf1c7"
-        if (["pdf"].indexOf(ext) >= 0) return "\uf1c1"
-        if (["md", "txt", "rst"].indexOf(ext) >= 0) return "\uf15c"
-        if (["rs", "cpp", "c", "h", "hpp", "qml", "js", "ts", "py", "go", "lua", "sh", "json", "toml", "yaml", "yml"].indexOf(ext) >= 0) return "\uf1c9"
-        if (["zip", "tar", "gz", "xz", "7z", "rar"].indexOf(ext) >= 0) return "\uf1c6"
-        return "\uf15b"
-    }
-
     function isImageFile(name) {
         const ext = extension(name)
         return ["png", "jpg", "jpeg", "webp", "gif", "svg", "heic"].indexOf(ext) >= 0
@@ -1620,10 +2123,6 @@ ApplicationWindow {
         return Theme.colors.fileBack
     }
 
-    function iconTextColor(name) {
-        return Theme.colors.typeTextOnColor
-    }
-
     function formatSize(bytes) {
         if (!bytes) {
             return "0 B"
@@ -1631,6 +2130,29 @@ ApplicationWindow {
         const units = ["B", "KB", "MB", "GB", "TB"]
         const index = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1)
         return (bytes / Math.pow(1024, index)).toFixed(index === 0 ? 0 : 1) + " " + units[index]
+    }
+
+    function formatStorageSummary() {
+        if (!systemInfo.totalBytes) {
+            return "Storage unavailable"
+        }
+        return formatSize(systemInfo.availableBytes) + " free of " + formatSize(systemInfo.totalBytes)
+    }
+
+    function formatDate(value) {
+        if (!value) {
+            return "--"
+        }
+
+        let date = value instanceof Date ? value : new Date(value)
+        if (isNaN(date.getTime()) && typeof value === "number") {
+            date = new Date(value * 1000)
+        }
+        if (isNaN(date.getTime())) {
+            return "--"
+        }
+
+        return date.toLocaleString(Qt.locale(), Locale.ShortFormat)
     }
 
     Shortcut { sequence: StandardKey.Back; onActivated: root.goBack() }

@@ -5,18 +5,19 @@ import QtQuick.Effects
 
 Rectangle {
     id: sidebar
-    width: 250
+    width: 300
     color: Theme.colors.sidebar_bg
     
     signal navigateTo(string path)
     signal collapsed(bool collapsed)
 
     property bool isCollapsed: false
+    // Use system icon names where possible for consistency with the desktop theme
     property var favorites: [
-        { name: "Desktop", path: "~/Desktop", icon: "🖥️" },
-        { name: "Documents", path: "~/Documents", icon: "📄" },
-        { name: "Downloads", path: "~/Downloads", icon: "⬇️" },
-        { name: "Pictures", path: "~/Pictures", icon: "🖼️" },
+        { name: "Desktop", path: "~/Desktop", icon: "user-desktop" },
+        { name: "Documents", path: "~/Documents", icon: "folder-documents" },
+        { name: "Downloads", path: "~/Downloads", icon: "folder-download" },
+        { name: "Pictures", path: "~/Pictures", icon: "folder-pictures" },
     ]
 
     // Smooth collapse animation
@@ -121,10 +122,10 @@ Rectangle {
                 Repeater {
                     model: sidebar.favorites
                     delegate: SidebarItem {
-                        visible: !sidebar.isCollapsed
                         Layout.fillWidth: true
                         icon: modelData.icon
                         label: modelData.name
+                        collapsed: sidebar.isCollapsed
                         onClicked: sidebar.navigateTo(modelData.path)
                     }
                 }
@@ -156,26 +157,26 @@ Rectangle {
                 }
 
                 SidebarItem {
-                    visible: !sidebar.isCollapsed
                     Layout.fillWidth: true
-                    icon: "🏠"
+                    icon: "user-home"
                     label: "Home"
+                    collapsed: sidebar.isCollapsed
                     onClicked: sidebar.navigateTo("~/")
                 }
 
                 SidebarItem {
-                    visible: !sidebar.isCollapsed
                     Layout.fillWidth: true
-                    icon: "⭐"
+                    icon: "document-open-recent"
                     label: "Recent"
+                    collapsed: sidebar.isCollapsed
                     onClicked: sidebar.navigateTo("/recent")
                 }
 
                 SidebarItem {
-                    visible: !sidebar.isCollapsed
                     Layout.fillWidth: true
-                    icon: "🔍"
+                    icon: "edit-find"
                     label: "Search"
+                    collapsed: sidebar.isCollapsed
                     onClicked: sidebar.navigateTo("/search")
                 }
 
@@ -208,10 +209,10 @@ Rectangle {
 
                 // Mounted drives (would be populated from Rust backend)
                 SidebarItem {
-                    visible: !sidebar.isCollapsed
                     Layout.fillWidth: true
-                    icon: "💾"
+                    icon: "drive-harddisk"
                     label: "System"
+                    collapsed: sidebar.isCollapsed
                     onClicked: sidebar.navigateTo("/")
                 }
 

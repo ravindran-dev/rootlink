@@ -5,8 +5,8 @@ QtObject {
     id: typography
 
     // Font families
-    property string heading: "JetBrainsMono Nerd Font"
-    property string body: "JetBrainsMono Nerd Font"
+    property string heading: "Inter"
+    property string body: "Inter"
     property string monospace: "JetBrainsMono Nerd Font Mono"
     property string icon: "Symbols Nerd Font"
 

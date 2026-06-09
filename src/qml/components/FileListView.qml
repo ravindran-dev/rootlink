@@ -23,10 +23,12 @@ Rectangle {
         spacing: Theme.spacing.medium
 
         // Icon
-        Text {
-            text: fileInfo.is_dir ? "📁" : getFileIcon(fileInfo.icon_name)
-            font.pixelSize: 18
-            Layout.preferredWidth: 20
+        Image {
+            source: fileInfo.is_dir ? "image://fileicon/theme/folder/" + (Qt.application.activeWindow ? Qt.application.activeWindow.iconThemeVersion : 1) : (fileInfo.path ? "image://fileicon/file/" + encodeURIComponent(fileInfo.path) + "/" + (Qt.application.activeWindow ? Qt.application.activeWindow.iconThemeVersion : 1) : getFileIcon(fileInfo.icon_name))
+            width: 20
+            height: 20
+            fillMode: Image.PreserveAspectFit
+            asynchronous: true
         }
 
         // Name
@@ -66,19 +68,8 @@ Rectangle {
     }
 
     function getFileIcon(iconName) {
-        const icons = {
-            "folder": "📁",
-            "file": "📄",
-            "image": "🖼️",
-            "video": "🎬",
-            "audio": "🎵",
-            "archive": "📦",
-            "document-pdf": "📕",
-            "document-text": "📝",
-            "document-code": "💻",
-            "executable": "⚙️",
-        }
-        return icons[iconName] || "📄"
+        if (!iconName) return "image://fileicon/theme/text-x-generic/" + (Qt.application.activeWindow ? Qt.application.activeWindow.iconThemeVersion : 1)
+        return "image://fileicon/theme/" + encodeURIComponent(iconName) + "/" + (Qt.application.activeWindow ? Qt.application.activeWindow.iconThemeVersion : 1)
     }
 
     function formatSize(bytes) {

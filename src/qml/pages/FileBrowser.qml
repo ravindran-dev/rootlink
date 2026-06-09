@@ -49,11 +49,11 @@ Window {
             // Left Sidebar
             Sidebar {
                 id: sidebar
-                width: 250
+                width: 300
                 Layout.fillHeight: true
                 onNavigateTo: fileBrowser.navigate(path)
                 onCollapsed: {
-                    sidebar.width = collapsed ? 50 : 250
+                    sidebar.width = collapsed ? 72 : 300
                 }
             }
 

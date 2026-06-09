@@ -22,10 +22,12 @@ Rectangle {
         anchors.margins: Theme.spacing.medium
         spacing: Theme.spacing.medium
 
-        Text {
-            text: sidebarItem.icon
-            font.pixelSize: 18
-            Layout.preferredWidth: 20
+        Image {
+            source: sidebarItem.icon.indexOf("/") === -1 ? ("image://fileicon/theme/" + encodeURIComponent(sidebarItem.icon) + "/" + (Qt.application.activeWindow ? Qt.application.activeWindow.iconThemeVersion : 1)) : sidebarItem.icon
+            width: 20
+            height: 20
+            fillMode: Image.PreserveAspectFit
+            asynchronous: true
         }
 
         Text {

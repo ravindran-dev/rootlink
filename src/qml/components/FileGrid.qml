@@ -31,10 +31,14 @@ Rectangle {
             color: Theme.colors.foreground
             clip: true
 
-            Text {
+            Image {
                 anchors.centerIn: parent
-                text: fileInfo.is_dir ? "📁" : getFileIcon(fileInfo.icon_name)
-                font.pixelSize: 48
+                source: fileInfo.is_dir ? "image://fileicon/theme/folder/" + (Qt.application.activeWindow ? Qt.application.activeWindow.iconThemeVersion : 1) : (fileInfo.path ? "image://fileicon/file/" + encodeURIComponent(fileInfo.path) + "/" + (Qt.application.activeWindow ? Qt.application.activeWindow.iconThemeVersion : 1) : getFileIcon(fileInfo.icon_name))
+                fillMode: Image.PreserveAspectFit
+                asynchronous: true
+                smooth: true
+                width: Math.min(parent.width * 0.8, 96)
+                height: Math.min(parent.height * 0.8, 96)
             }
         }
 
@@ -75,19 +79,8 @@ Rectangle {
     }
 
     function getFileIcon(iconName) {
-        const icons = {
-            "folder": "📁",
-            "file": "📄",
-            "image": "🖼️",
-            "video": "🎬",
-            "audio": "🎵",
-            "archive": "📦",
-            "document-pdf": "📕",
-            "document-text": "📝",
-            "document-code": "💻",
-            "executable": "⚙️",
-        }
-        return icons[iconName] || "📄"
+        if (!iconName) return "image://fileicon/theme/text-x-generic/" + (Qt.application.activeWindow ? Qt.application.activeWindow.iconThemeVersion : 1)
+        return "image://fileicon/theme/" + encodeURIComponent(iconName) + "/" + (Qt.application.activeWindow ? Qt.application.activeWindow.iconThemeVersion : 1)
     }
 
     function formatSize(bytes) {

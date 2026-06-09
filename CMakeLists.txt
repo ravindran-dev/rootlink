@@ -69,6 +69,7 @@ install(DIRECTORY ${CMAKE_SOURCE_DIR}/src/qml DESTINATION share/rootlink)
 install(FILES ${CMAKE_SOURCE_DIR}/resources/applications/rootlink.desktop
     DESTINATION share/applications
 )
-install(FILES ${CMAKE_SOURCE_DIR}/resources/icons/rootlink.svg
-    DESTINATION share/icons/hicolor/scalable/apps
+install(FILES ${CMAKE_SOURCE_DIR}/resources/icons/folder.png
+    DESTINATION share/icons/hicolor/512x512/apps
+    RENAME rootlink.png
 )
